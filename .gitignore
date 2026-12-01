@@ -1,0 +1,11 @@
+bin/
+obj/
+artifacts/
+publish/
+.vs/
+*.user
+*.exe
+*.pdb
+*.zip
+AGENTS.md
+.codebase-memory/
