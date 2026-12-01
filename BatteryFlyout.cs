@@ -173,13 +173,14 @@ internal sealed class BatteryFlyout : ContextMenuStrip
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
 
-    private sealed class DeviceRow(bool isMouse, string name) : ToolStripLabel(name)
+    private sealed class DeviceRow(bool isMouse, string kind) : ToolStripLabel
     {
         private BatteryReading reading;
 
         internal void SetReading(BatteryReading value)
         {
             reading = value;
+            Text = value.DeviceName ?? kind;
             string description = value.Status == BatteryStatus.Disconnected || value.Level is null
                 ? Caption
                 : $"{Caption}, {BatteryVisual.LevelText(value.Level)}";
@@ -218,11 +219,14 @@ internal sealed class BatteryFlyout : ContextMenuStrip
                 using var captionFont = new Font("Segoe UI", 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);
                 using var valueFont = new Font("Segoe UI Semibold", 14, FontStyle.Regular, GraphicsUnit.Pixel);
                 using var alignment = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap };
+                using var nameFormat = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                const int trackWidth = 48;
+                float trackX = width - trackWidth - 11;
 
                 g.FillRoundedRectangle(card, new RectangleF(0, 0, width, height), 8);
                 g.FillRoundedRectangle(tile, new RectangleF(8, 8, 32, 32), 7);
                 BatteryVisual.DrawDevice(g, isMouse, 16, 16, disconnected ? palette.Muted : palette.Accent);
-                g.DrawString(Text, nameFont, mainText, 47, 7);
+                g.DrawString(Text, nameFont, mainText, new RectangleF(47, 7, trackX - 56, 20), nameFormat);
                 g.DrawString(Caption, captionFont, mutedText, 47, 25);
 
                 if (disconnected)
@@ -231,8 +235,6 @@ internal sealed class BatteryFlyout : ContextMenuStrip
                     return;
                 }
 
-                const int trackWidth = 48;
-                float trackX = width - trackWidth - 11;
                 Brush valueBrush = BatteryPalette.IsLow(level) ? charge : level.HasValue ? mainText : mutedText;
                 g.DrawString(BatteryVisual.LevelText(level), valueFont, valueBrush, new RectangleF(trackX, 7, trackWidth + 2, 20), alignment);
                 g.FillRoundedRectangle(track, new RectangleF(trackX, 30, trackWidth, 4), 2);

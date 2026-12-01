@@ -8,13 +8,15 @@ internal enum BatteryStatus
     Disconnected
 }
 
-internal readonly record struct BatteryReading(BatteryStatus Status, int? Level = null)
+internal readonly record struct BatteryReading(BatteryStatus Status, int? Level = null, string? DeviceName = null)
 {
     internal BatteryReading Apply(BatteryReading sample)
     {
         // Silence preserves the last reading and cannot undo a confirmed disconnect.
-        if (sample.Status == BatteryStatus.Waiting && Status == BatteryStatus.Disconnected) return this;
-        return sample with { Level = sample.Level ?? Level };
+        string? name = sample.DeviceName ?? DeviceName;
+        if (sample.Status == BatteryStatus.Waiting && Status == BatteryStatus.Disconnected)
+            return this with { DeviceName = name };
+        return sample with { Level = sample.Level ?? Level, DeviceName = name };
     }
 
     internal string ToDiagnosticString() => Status == BatteryStatus.Disconnected
@@ -52,10 +54,12 @@ internal static class BatteryReader
 
     private static BatteryReading Read(int vid, int pid, string collection, byte[] request, Decode decode)
     {
+        string? name = null;
         try
         {
-            using var stream = Open(vid, pid, collection, out bool attached);
-            if (stream == null) return attached ? default : new BatteryReading(BatteryStatus.Disconnected);
+            using var stream = Open(vid, pid, collection, out bool attached, out name);
+            if (stream == null)
+                return new BatteryReading(attached ? BatteryStatus.Waiting : BatteryStatus.Disconnected, DeviceName: name);
             stream.WriteTimeout = TimeoutMs;
             stream.Write(request);
 
@@ -67,26 +71,46 @@ internal static class BatteryReader
                 if (remaining <= 0) break;
                 stream.ReadTimeout = (int)remaining;
                 int count = stream.Read(reply, 0, reply.Length);
-                if (decode(reply.AsSpan(0, count)) is { } reading) return reading;
+                if (decode(reply.AsSpan(0, count)) is { } reading) return reading with { DeviceName = name };
             }
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
         {
-            return default;
+            return new BatteryReading(BatteryStatus.Waiting, DeviceName: name);
         }
-        return default;
+        return new BatteryReading(BatteryStatus.Waiting, DeviceName: name);
     }
 
-    private static HidStream? Open(int vid, int pid, string collection, out bool attached)
+    private static HidStream? Open(int vid, int pid, string collection, out bool attached, out string? name)
     {
         attached = false;
+        name = null;
         foreach (var device in DeviceList.Local.GetHidDevices(vid, pid))
         {
             attached = true;
-            if (device.DevicePath.Contains(collection, StringComparison.OrdinalIgnoreCase) &&
-                device.TryOpen(out var stream)) return stream;
+            if (!device.DevicePath.Contains(collection, StringComparison.OrdinalIgnoreCase)) continue;
+            string? product = ReadProductName(device);
+            if (device.TryOpen(out var stream))
+            {
+                name = product;
+                return stream;
+            }
+            name ??= product;
         }
         return null;
+    }
+
+    private static string? ReadProductName(HidDevice device)
+    {
+        try
+        {
+            string? name = device.GetProductName()?.Trim();
+            return !string.IsNullOrEmpty(name) && !name.Any(char.IsControl) ? name : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private static BatteryReading? DecodeMouse(ReadOnlySpan<byte> report) =>
